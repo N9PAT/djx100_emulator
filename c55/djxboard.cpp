@@ -16,9 +16,35 @@
 extern "C" {
 #include "blip25.h"
 }
-#include "dstar.h"
 
 namespace {
+
+// D-STAR voice frame (the AMBE-3000R's AMBE-2000 compatible 2400 + 1200 FEC rate, RATEP 0x0130 0x0763 0x4000
+// 0x0000 0x0000 0x0048): the 72 air bits as the stock DSP passes them on (CHAND4, each byte LSB first).
+// The FEC is the 3600x2450 one (Golay(24,12) c0, PN-modulated Golay(23,12) c1, c2 11 bits, c3 14 bits) with
+// D-STAR's own interleave: air bit j -> bit DSTAR_X[j] of codeword DSTAR_W[j] (the table of DSD, dstar_const.h, ISC).
+// The 49 bits after the FEC are in ambe_d order; bit 24 (the first bit of c2) is unused and the other 48 are the
+// AMBE+ 2400 bps speech bits in the chip's serial order (checked field by field against ambe2-c's 2400 bps
+// layout: pitch, V/UV, gain, PRBA, HOC and the tone fields all line up).
+const uint8_t DSTAR_W[72] = {0, 0, 3, 2, 1, 1, 0, 0, 1, 1, 0, 0, 3, 2, 1, 1, 3, 2, 1, 1, 0, 0, 3, 2,
+                             0, 0, 3, 2, 1, 1, 0, 0, 1, 1, 0, 0, 3, 2, 1, 1, 3, 2, 1, 1, 0, 0, 3, 2,
+                             0, 0, 3, 2, 1, 1, 0, 0, 1, 1, 0, 0, 3, 2, 1, 1, 3, 3, 2, 1, 0, 0, 3, 3};
+const uint8_t DSTAR_X[72] = {10, 22, 11, 9, 10, 22, 11, 23, 8, 20, 9, 21, 10, 8, 9, 21, 8, 6, 7, 19, 8, 20, 9, 7,
+                             6, 18, 7, 5, 6, 18, 7, 19, 4, 16, 5, 17, 6, 4, 5, 17, 4, 2, 3, 15, 4, 16, 5, 3,
+                             2, 14, 3, 1, 2, 14, 3, 15, 0, 12, 1, 13, 2, 0, 1, 13, 0, 12, 10, 11, 0, 12, 1, 13};
+
+// returns the corrected bit count, -1 for an uncorrectable c0 (decoded as a lost frame)
+int dstar_decode(blip25_decoder *dec, const uint8_t air[9], int16_t pcm[160])
+{
+    uint32_t c[4] = {0, 0, 0, 0};
+    for (int j = 0; j < 72; j++) c[DSTAR_W[j]] |= (uint32_t)((air[j >> 3] >> (j & 7)) & 1) << DSTAR_X[j];
+    uint8_t d[49], serial[48];
+    int e = blip25_fec_codewords(c, d, nullptr);
+    if (e < 0) { blip25_decode_lost(dec, pcm); return -1; }
+    for (int i = 0, n = 0; i < 49; i++) if (i != 24) serial[n++] = d[i];
+    blip25_decode_ambeplus2400(dec, serial, e, pcm);
+    return e;
+}
 
 const double SYSCLK = 140.76e6;
 const uint64_t TICK = 1407600;                 // 10 ms
@@ -62,8 +88,6 @@ struct Board : c55::Bus {
     uint8_t amb_pkt[400];
     int amb_len = 0, amb_need = 0;
     blip25_decoder amb_dec;
-    dstar_decoder *amb_dstar = dstar_new();             // D-STAR（AMBE-2000 互換）は ambe2-c に無いので mbelib
-    ~Board() { dstar_free(amb_dstar); }
     unsigned amb_rate = 0, amb_channel = 0, amb_bad = 0;
     bool amb_ready_sent = false;
     int amb_log_n = 0;
@@ -481,7 +505,7 @@ struct Board : c55::Bus {
                 if (n < 0 || f + n > end) { r.push_back(id); r.push_back(0); break; }
                 if (id == 0x09) amb_set_ratet(f[0]);
                 if (id == 0x0A) { for (int k = 0; k < 6; k++) amb_rcw[k] = (uint16_t)((f[2 * k] << 8) | f[2 * k + 1]); amb_set_ratep(); }
-                if (id == 0x0B) { blip25_init(&amb_dec); dstar_reset(amb_dstar); }
+                if (id == 0x0B) blip25_init(&amb_dec);
                 if (id == 0x31 || id == 0x30) {
                     static const char v[] = "V120.E100.XXXX.C106.G514.R009.B0010411.C0020208", pid[] = "AMBE3000R";
                     const char *t = id == 0x31 ? v : pid;
@@ -524,8 +548,8 @@ struct Board : c55::Bus {
             case 34: blip25_decode_2450_thumbdv(&amb_dec, hard, pcm); break;
             case 33: blip25_decode_3600(&amb_dec, hard, pcm, &err); break;
             case 0:
-                if (nbits == 72) {          // D-STAR（RATEP 0x0130 ... 0x0048）: 空中のバイトそのままの 72 ビット
-                    int fe = dstar_decode(amb_dstar, hard, pcm);
+                if (nbits == 72) {          // D-STAR (RATEP 0x0130 ... 0x0048): the 72 air bits unchanged
+                    int fe = dstar_decode(&amb_dec, hard, pcm);
                     if (amb_log) fprintf(stderr, "%.4f AMBE D-STAR fec %d\n", cpu.cycles / SYSCLK, fe);
                 } else {
                     blip25_decode_ambeplus_r0(&amb_dec, hard, pcm);

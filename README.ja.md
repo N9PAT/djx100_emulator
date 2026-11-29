@@ -11,8 +11,7 @@
   ダイヤル・音量エンコーダ、EEPROM、DAC、ポートエキスパンダ、FM 放送用受信 IC BK1068、PC リンク）があります。
 * DSP ファーム（TI TMS320C5517）を C55x シミュレータで動かします。周りには DSP 基板のモデル（IF の ADC、オーディオ
   コーデック、CPU との I2C リンク、ボコーダ IC AMBE-3000R）があります。AMBE-3000R は
-  [ambe2-c](https://github.com/tallcat4/ambe2-c) で再現しています（D-STAR の音声は
-  [mbelib](https://github.com/szechyjs/mbelib)）。
+  [ambe2-c](https://github.com/tallcat4/ambe2-c) で再現しています。
 * アンテナは SDR です。SDR# / SDR++ の IQ 録音、rtl_tcp サーバ、USB 接続の RTL-SDR ドングルが使えます。
 
 CPU ファームが起動して EEPROM から設定を読み、DSP のリセットを解除して DSP を設定し、本物の LCD を描画し、
@@ -123,7 +122,6 @@ IQ の WAV ファイルは SDR# / SDR++ の録音（RIFF/RF64、uint8 / int16 / 
 | `stock/` | DSP の逆アセンブルリスト作成（`mkcoff.py`）、DSP のテスト、信号発生器 |
 | `tools/` | テスト信号の作成、ADC モデル、ブートイメージツール、LCD ダンプの PNG 変換 |
 | `third_party/ambe2-c` | AMBE+ / AMBE+2 デコーダ（MIT） |
-| `third_party/mbelib` | D-STAR の音声デコーダ（ISC） |
 | `docs/internals.md` | 無線機のモデル化の詳細、検証結果、デバッグ用オプション（英語） |
 
 ## 制限
@@ -144,7 +142,7 @@ IQ の WAV ファイルは SDR# / SDR++ の録音（RIFF/RF64、uint8 / int16 / 
 |---|---|---|
 | `rx/gnu/*.c`、`*.h`、`rx/gnu/opcode/rx.h` | GNU binutils-gdb（`sim/rx`、`opcodes/rx-decode.c`、`include/opcode/rx.h`、Free Software Foundation）。`mem.c`、`reg.c`、`rx.c` を改変（[rx/gnu/README.md](rx/gnu/README.md)） | GPL-3.0-or-later |
 | `third_party/ambe2-c` | ambe2-c / blip25-vocoder。mbelib 互換 API は mbelib（ISC）のインターフェースを再現 | MIT |
-| `third_party/mbelib` | mbelib（D-STAR の 3600x2400 のみ。[third_party/mbelib/VENDORED.md](third_party/mbelib/VENDORED.md)）。`dstar.c`、`dstar.h` はこのプロジェクトで、DSD の D-STAR インターリーブ表（ISC）を使用 | ISC（`dstar.c`、`dstar.h` は GPL-3.0-or-later） |
+| `c55/djxboard.cpp`、`stock/siggen.py` の D-STAR 音声インターリーブ表 | DSD（https://github.com/szechyjs/dsd 、`dstar_const.h`） | ISC |
 | 上記以外 | このプロジェクト | GPL-3.0-or-later |
 
 ## 免責事項

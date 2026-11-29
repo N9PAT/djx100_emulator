@@ -3,7 +3,8 @@
     python stock/digital_test.py [workdir]
 
   D-STAR  GMSK 4800: radio header (callsigns, CRC, K=3 FEC, interleave, scrambler) -> "dcMY JA1EMU  UR CQCQCQ",
-          call start / end "ci"; voice frames (Golay FEC, PN, interleave): silence frames quiet, voiced frames audible
+          call start / end "ci"; voice frames (Golay FEC, PN, interleave): silence frames quiet, voiced frames
+          audible at the pitch of the AMBE+ 2400 bps law (b0 = 60 -> 169.6 Hz)
   AIS    GMSK 9600 HDLC NRZI, type 1 position report -> "ps <MMSI>,N35.599998,E139.699996,..."
   POCSAG  1200 bit/s FSK: sync / BCH decoding reached (the firmware only reports one special message format)
   DMR     BS-sourced voice LC header bursts: data sync found and BPTC decoding entered (informational: the LC of
@@ -58,9 +59,10 @@ def main():
     ok &= good
     print(f'D-STAR  {"ok  " if good else "FAIL"} {lines[:3]}')
 
-    # D-STAR 音声: 無音フレームの呼は静か、有声フレーム（b0 60、ゲイン 50）の呼は音が出る
+    # D-STAR voice: a call of silence frames (b0 = 124, background noise) stays quiet; a call of voiced frames
+    # (b0 = 60, gain 50, all bands voiced: V/UV 15) is audible with f0 = 8000 * 2^(-4.258322 - 0.021770 * 60)
     voiced = list(G.DSTAR_SILENCE)
-    for bits, pos in ((60, [0, 1, 2, 3, 4, 5, 48]), (50, [6, 7, 8, 9, 42, 43])):
+    for bits, pos in ((60, [0, 1, 2, 3, 4, 5, 48]), (50, [6, 7, 8, 9, 42, 43]), (15, [38, 39, 40, 41])):
         for i, p in enumerate(pos):
             voiced[p] = (bits >> (len(pos) - 1 - i)) & 1
     calls = [G.dstar_tx(1, frames=60, voice=G.dstar_voice_frame(v)) for v in (G.DSTAR_SILENCE, voiced)]
@@ -72,9 +74,15 @@ def main():
     t_a = 1.5
     t_b = t_a + len(calls[0]) / G.FS + 0.5
     rms = [au[int((t + 0.5) * 48000):int((t + 1.2) * 48000)].std() for t in (t_a, t_b)]
-    good = rms[0] < 100 and rms[1] > 500
+    seg = au[int((t_b + 0.5) * 48000):int((t_b + 1.1) * 48000)]
+    sp = np.abs(np.fft.rfft(seg * np.hanning(len(seg)), 1 << 18))
+    fr = np.fft.rfftfreq(1 << 18, 1 / 48000)
+    f0 = max(np.arange(120, 250, 0.1), key=lambda c: sum(sp[np.searchsorted(fr, k * c)] for k in range(1, 12)))
+    f0_want = 8000 * 2 ** (-4.258322 - 0.021770 * 60)
+    good = rms[0] < 50 and rms[1] > 200 and abs(f0 - f0_want) < 2
     ok &= good
-    print(f'D-STAR  {"ok  " if good else "FAIL"} voice: silence frames rms {rms[0]:.0f}, voiced frames rms {rms[1]:.0f}')
+    print(f'D-STAR  {"ok  " if good else "FAIL"} voice: silence frames rms {rms[0]:.0f}, voiced frames rms {rms[1]:.0f}'
+          f' f0 {f0:.1f} Hz (want {f0_want:.1f})')
 
     x = np.concatenate([G.silence(1.5)] + [np.concatenate([G.ais_tx(), G.silence(0.3)]) for _ in range(4)])
     G.adc_words(x).tofile(f)

@@ -335,12 +335,12 @@ def _golay2312(u):                                          # ビット 22..11 �
     return (u << 11) | p
 
 
-# 無音フレーム（空中の 9E8D3288261A3F61E8）の音声ビット。mbelib の ambe_d[49] の順
+# 無音フレーム（空中の 9E8D3288261A3F61E8）の音声ビット。ambe_d[49] の順（mbelib / DSD / ambe2-c 共通）
 DSTAR_SILENCE = [int(c) for c in '1111100001010100101010100100111011110100000001010']
 
 
 def dstar_voice_frame(d):
-    """音声ビット d（mbelib の ambe_d[49] の順。b0 = d0-5,48、ゲイン b2 = d6-9,42,43）-> FEC 1200 付きの空中の 9 バイト"""
+    """音声ビット d（ambe_d[49] の順。b0 = d0-5,48、ゲイン b2 = d6-9,42,43）-> FEC 1200 付きの空中の 9 バイト"""
     u0 = int(''.join(map(str, d[0:12])), 2)
     u1 = int(''.join(map(str, d[12:24])), 2)
     c0, c1 = _golay2312(u0), _golay2312(u1)
