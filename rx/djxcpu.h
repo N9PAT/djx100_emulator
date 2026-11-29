@@ -42,6 +42,7 @@ uint32_t rxcpu_bk1068(int *powered, int *volume, uint32_t *count); // broadcast 
 void rxcpu_bk1068_rf(int rssi, int quality);  // its RSSI (reg 10) / quality (reg 9), 0..127
 double rxcpu_beep_hz(void);                   // beep tone (TPU4 on P2.5), 0 = silent
 void rxcpu_usb_write(const uint8_t *d, int n); // PC link: bytes from the PC
+void rxcpu_sci6_rx(const uint8_t *d, int n);  // SCI6 (GPS): bytes into the receiver
 int rxcpu_usb_read(uint8_t *d, int max);       // PC link: bytes to the PC
 uint64_t rxcpu_usb_polls(void);
 #ifdef __cplusplus

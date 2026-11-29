@@ -273,6 +273,7 @@ struct Board {
         if (!(v & 0x80) && (p5_last & 0x80)) { dac_sr = 0; dac_bits = 0; }            // load low: new word
         if (rise & 0x40) { dac_sr = (dac_sr << 1) | (v >> 4 & 1); dac_bits++; }
         if ((rise & 0x40) && !(R(0x8C032) & 0x02)) { lmx_sr = (lmx_sr << 1) | (v >> 4 & 1); lmx_bits++; }
+        if ((rise & 0x40) && !(R(0x8C032) & 0x04)) { ific_sr = (ific_sr << 1) | (v >> 4 & 1); ific_bits++; }
         if ((rise & 0x80) && dac_bits >= 12) {
             uint32_t w = dac_sr & 0xFFF;
             int a = (int)((w >> 11 & 1) | (w >> 9 & 2) | (w >> 7 & 4) | (w >> 5 & 8));  // address sent LSB first
@@ -288,9 +289,14 @@ struct Board {
     uint32_t lmx_sr = 0; int lmx_bits = 0;
     uint16_t lmx_reg[64] = {0};
     uint32_t lmx_freq = 0;
+    uint32_t ific_sr = 0; int ific_bits = 0;
     void portj_write(uint8_t v)
     {
         uint8_t old = R(0x8C032);
+        if (!(v & 0x04) && (old & 0x04)) { ific_sr = 0; ific_bits = 0; }      // IF IC: CS = PJ2, 1 r/w + 6 addr + 1 + 8 data
+        if ((v & 0x04) && !(old & 0x04) && ific_bits >= 16 && getenv("RX_IFLOG"))
+            fprintf(stderr, "%10.4f IFIC %s reg %02X = %02X (bits %d)\n", cycles / ICLK, (ific_sr >> (ific_bits - 1) & 1) ? "rd" : "wr",
+                    (unsigned)(ific_sr >> 9 & 0x3F), (unsigned)(ific_sr & 0xFF), ific_bits);
         if (!(v & 0x02) && (old & 0x02)) { lmx_sr = 0; lmx_bits = 0; }
         if ((v & 0x02) && !(old & 0x02) && lmx_bits >= 24) {
             int r = (int)(lmx_sr >> 16 & 0x7F);
@@ -427,6 +433,8 @@ struct Board {
                  ((s2 & 0x02) && (ie & 0x02)) || ((s2 & 0x01) && (ie & 0x01))))
                 bl1 |= 1u << r.grp_eei;
         }
+        wr32(0x87630, (R(0x8A0C2) & 0x24) == 0x24 && !sci6_txbusy ? 1u << 12 : 0u);   // GRPBL0: TEI6
+        if (rd32(0x87630) & rd32(0x87670)) set_ir(110);
         wr32(0x87634, bl1);
         if (bl1 & rd32(0x87674)) set_ir(111);
     }
@@ -478,10 +486,43 @@ struct Board {
         return (uint64_t)(tgra + 1) * d;
     }
 
+    // ---- SCI6 receive (GPS NMEA injection, REPL `gps <line>`): one byte every 100 us into RDR (0x8A0C5) with RXI6
+    // (vector 86) while SCR (0x8A0C2) has RE and RIE set; no GPS module model otherwise
+    // A byte takes its time at the bit rate (BRR 64 = 115200, else 9600); the next one waits until RDR was read
+    // (no overrun model: injected bytes are never lost), at most 20 ms.
+    // Transmit: a TDR byte takes one byte time, then TXI (vector 87) if SCR.TIE; TEI6 = GRPBL0 bit 12 (vector 110)
+    // while TEIE and TE with nothing to send; SSR reads TDRE / TEND = not busy.
+    bool sci6_txbusy = false;
+    uint64_t sci6_txdone = 0;
+    uint64_t sci6_bytetime() { return (uint64_t)(ICLK * (R(0x8A0C1) == 64 ? 10.0 / 115200 : 10.0 / 9600)); }
+    std::deque<uint8_t> sci6_rx;
+    uint64_t sci6_next = 0, sci6_given = 0;
+    bool sci6_read = true;
+    void sci6_service()
+    {
+        if (sci6_txbusy && cycles >= sci6_txdone) {
+            sci6_txbusy = false;
+            if ((R(0x8A0C2) & 0xA0) == 0xA0) set_ir(87);
+        }
+        while (!sci6_rx.empty() && cycles >= sci6_next) {
+            double bt = R(0x8A0C1) == 64 ? 10.0 / 115200 : 10.0 / 9600;
+            if ((R(0x8A0C2) & 0x50) != 0x50 || (!sci6_read && cycles < sci6_given + (uint64_t)(ICLK * 0.02))) {
+                sci6_next = cycles + (uint64_t)(ICLK * bt / 4); return;
+            }
+            R(0x8A0C5) = sci6_rx.front();
+            sci6_rx.pop_front();
+            sci6_read = false;
+            sci6_given = cycles;
+            set_ir(86);
+            sci6_next = cycles + (uint64_t)(ICLK * bt);
+        }
+    }
     uint64_t next_event()
     {
         uint64_t t = UINT64_MAX;
         if (!events.empty()) t = events.begin()->first;
+        if (!sci6_rx.empty()) t = std::min(t, sci6_next);
+        if (sci6_txbusy) t = std::min(t, sci6_txdone);
         if (mtu1_run()) t = std::min(t, mtu1_next);
         return t;
     }
@@ -500,6 +541,7 @@ struct Board {
             }
         } else mtu1_next = 0;
         for (Riic &r : riic) r.service_slave();
+        sci6_service();
     }
 
     // ---- I/O
@@ -514,6 +556,8 @@ struct Board {
             uint32_t cnt = (uint32_t)((per - std::min(left, per)) / (div ? div : 1));
             v = (uint8_t)(a == 0xC1386 ? cnt : cnt >> 8);
         }
+        else if (a == 0x8A0C5) { sci6_read = true; v = R(a); }
+        else if (a == 0x8A0C4) v = (uint8_t)((R(a) & ~0x84) | (sci6_txbusy ? 0 : 0x84));
         else if (a >= 0x8C040 && a < 0x8C050) {               // PIDRn: outputs read back, inputs from the board
             int n = (int)(a - 0x8C040);
             uint8_t dir = R(0x8C000 + (uint32_t)n), out = R(0x8C020 + (uint32_t)n);
@@ -560,6 +604,13 @@ struct Board {
             if (v & 1) irm[vec >> 6] |= 1ull << (vec & 63); else irm[vec >> 6] &= ~(1ull << (vec & 63));
             return;
         }
+        if (a == 0x8A0C2) {                                         // SCI6.SCR: TE with TIE -> TXI (transmitter idle)
+            uint8_t old = R(a); R(a) = v;
+            if ((v & 0xA0) == 0xA0 && (old & 0xA0) != 0xA0 && !sci6_txbusy) set_ir(87);
+            return;
+        }
+        if (a == 0x8A0C3 && getenv("RX_SCI6LOG")) fprintf(stderr, "%10.4f SCI6TX %02X\n", cycles / ICLK, v);
+        if (a == 0x8A0C3) { R(a) = v; sci6_txbusy = true; sci6_txdone = cycles + sci6_bytetime(); return; }   // TDR
         if (a == 0x8C025) port5_write(v);
         if (a == 0x8C032) portj_write(v);
         if (a == 0x8C001 || a == 0x8C021 || a == 0x8C061) {        // P1.2 = SCL0 as GPIO: bus recovery clocks
@@ -1244,6 +1295,11 @@ extern "C" void rxcpu_bk1068_rf(int rssi, int quality)
     B->bk.reg[9] = (uint16_t)((B->bk.reg[9] & 0xFF80) | std::min(127, std::max(0, quality)));
 }
 // PC link (USB CDC serial of the radio, high level): bytes from the PC / to the PC
+extern "C" void rxcpu_sci6_rx(const uint8_t *d, int n)
+{
+    if (!B) return;
+    for (int i = 0; i < n; i++) B->sci6_rx.push_back(d[i]);
+}
 extern "C" void rxcpu_usb_write(const uint8_t *d, int n)
 {
     if (!B) return;

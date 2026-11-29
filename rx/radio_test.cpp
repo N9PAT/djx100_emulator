@@ -64,6 +64,7 @@ int main(int argc, char **argv)
     //        lcd <path>        write the LCD as raw RGBA 320x240 (convert with build/rgba2png.py)
     //        peek <hex> [n]    print n RAM bytes at hex
     //        usb <text>        send a PC-link line (CR LF appended), then print the reply
+    //        gps <line>        NMEA line into SCI6 (GPS receiver; CR LF appended; delivered over the next waits)
     //        echo <text>       print text (labels in the log)
     //        quit              stop
     if (getenv("RX_REPL")) {
@@ -126,6 +127,21 @@ int main(int argc, char **argv)
                 std::string s = std::string(arg) + "\r\n";
                 rxcpu_dsp_line((const uint8_t *)s.data(), (int)s.size());
                 fprintf(stderr, "  dsp line: %s\n", arg); step_ms(100);
+            }
+            else if (!strcmp(cmd, "gps")) {                // gps <line>: an NMEA line from the GPS receiver (CR LF appended, no step)
+                std::string s = std::string(arg) + "\r\n";
+                rxcpu_sci6_rx((const uint8_t *)s.data(), (int)s.size());
+            }
+            else if (!strcmp(cmd, "gpshex")) {             // gpshex <hex bytes>: raw bytes from the GPS receiver (UBX)
+                std::vector<uint8_t> v;
+                for (const char *q = arg; q[0] && q[1];) {
+                    unsigned x;
+                    if (sscanf(q, "%2x", &x) != 1) break;
+                    v.push_back((uint8_t)x);
+                    q += 2;
+                    while (*q == ' ') q++;
+                }
+                rxcpu_sci6_rx(v.data(), (int)v.size());
             }
             else if (!strcmp(cmd, "poke")) {               // poke <hex addr> <hex byte>
                 unsigned ad = 0, v = 0; sscanf(arg, "%x %x", &ad, &v);
