@@ -2543,9 +2543,9 @@ void Cpu::run(uint64_t until)
                     if (!ti) { ti = true; if (const char *t = getenv("TSIM_TRACE")) sscanf(t, "%x,%x,%u", &tlo, &thi, &tn); }
                     if (tn && pc >= tlo && pc <= thi) {
                         tn--;
-                        fprintf(stderr, "T %06X AR0 %04X AR1 %04X AR2 %04X AR3 %04X AR4 %04X T0 %04X T1 %04X BRC0 %d BRC1 %d BRS1 %d st2 %04X AR5 %06X AR6 %06X AR7 %06X CDP %04X AC0 %llX AC1 %llX AC2 %llX AC3 %llX %s\n", pc,
-                                (unsigned)(r.xar[0] & 0xFFFF), (unsigned)(r.xar[1] & 0xFFFF), (unsigned)(r.xar[2] & 0xFFFF), (unsigned)(r.xar[3] & 0xFFFF),
-                                (unsigned)(r.xar[4] & 0xFFFF), (unsigned)(uint16_t)r.t[0], (unsigned)(uint16_t)r.t[1], (int)r.brc0, (int)r.brc1, (int)r.brs1, (unsigned)r.st2, (unsigned)r.xar[5], (unsigned)r.xar[6], (unsigned)r.xar[7], (unsigned)(r.xcdp & 0xFFFF), (unsigned long long)(r.ac[0] & 0xFFFFFFFFFFull), (unsigned long long)(r.ac[1] & 0xFFFFFFFFFFull),
+                        fprintf(stderr, "T %06X AR0 %06X AR1 %06X AR2 %06X AR3 %06X AR4 %06X T0 %04X T1 %04X BRC0 %d BRC1 %d BRS1 %d st2 %04X AR5 %06X AR6 %06X AR7 %06X CDP %04X AC0 %llX AC1 %llX AC2 %llX AC3 %llX %s\n", pc,
+                                (unsigned)(r.xar[0]), (unsigned)(r.xar[1]), (unsigned)(r.xar[2]), (unsigned)(r.xar[3]),
+                                (unsigned)(r.xar[4]), (unsigned)(uint16_t)r.t[0], (unsigned)(uint16_t)r.t[1], (int)r.brc0, (int)r.brc1, (int)r.brs1, (unsigned)r.st2, (unsigned)r.xar[5], (unsigned)r.xar[6], (unsigned)r.xar[7], (unsigned)(r.xcdp & 0xFFFF), (unsigned long long)(r.ac[0] & 0xFFFFFFFFFFull), (unsigned long long)(r.ac[1] & 0xFFFFFFFFFFull),
                                 (unsigned long long)(r.ac[2] & 0xFFFFFFFFFFull), (unsigned long long)(r.ac[3] & 0xFFFFFFFFFFull), in->text.c_str());
                     }
                 }
