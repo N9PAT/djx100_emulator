@@ -336,6 +336,23 @@ struct Board : c55::Bus {
         case 0x1B00:                                         // THR (or DLL with DLAB)
             if (io[0x1B06] & 0x80) { io[0x1B10] = v; return; }
             if (tx_fifo.size() >= 16) { uart_tx_full++; return; }
+            // TSIM_UARTTRACE=1: print PC on every byte written to THR (UART TX data register).
+            // TSIM_UARTTRACE=2: also print the CALL/RET call path from the ring buffer (needs TSIM_RING).
+            if (const char *ut = getenv("TSIM_UARTTRACE")) {
+                fprintf(stderr, "%.6f UART TX %02X pc %06X xar3=%06X xar0=%06X\n", cpu.cycles / SYSCLK, (uint8_t)v, cpu.pc, cpu.xar(3), cpu.xar(0));
+                if (ut[0] == '2' && cpu.ring) {
+                    int shown = 0;
+                    for (uint32_t i = cpu.ring_i - 1; i != cpu.ring_i - 65535 && shown < 40; i--) {
+                        uint32_t pa = cpu.ring[i & 65535];
+                        c55::Insn *q = cpu.insn_at(pa);
+                        if (q && (q->text.find("CALL") != std::string::npos || q->text.find("RET") != std::string::npos ||
+                                  (q->par && q->par->text.find("CALL") != std::string::npos))) {
+                            fprintf(stderr, "    %06X %s%s%s\n", pa, q->text.c_str(), q->par ? " || " : "", q->par ? q->par->text.c_str() : "");
+                            shown++;
+                        }
+                    }
+                }
+            }
             tx_fifo.push_back((uint8_t)v);
             thre_pending = false;
             if (!tx_shift) start_tx(cpu.cycles);
