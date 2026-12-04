@@ -2549,6 +2549,26 @@ void Cpu::run(uint64_t until)
                                 (unsigned long long)(r.ac[2] & 0xFFFFFFFFFFull), (unsigned long long)(r.ac[3] & 0xFFFFFFFFFFull), in->text.c_str());
                     }
                 }
+                {
+                    // TSIM_PCTRACE=lo,hi[,n]: when PC enters [lo,hi], print the CALL/RET call path from the
+                    // last 64k executed addresses (needs TSIM_RING). Default n=4 hits, like TSIM_DUMPAT.
+                    static unsigned pclo = 0, pchi = 0; static int pcn = 0; static bool pci = false;
+                    if (!pci) { pci = true; if (const char *p = getenv("TSIM_PCTRACE")) { pcn = 4; sscanf(p, "%x,%x,%d", &pclo, &pchi, &pcn); if (!pchi) pchi = pclo; } }
+                    if (pcn > 0 && pc >= pclo && pc <= pchi && ring) {
+                        pcn--;
+                        fprintf(stderr, "PCTRACE hit %06X (cycle %llu), call path:\n", pc, (unsigned long long)cycles);
+                        int shown = 0;
+                        for (uint32_t i = ring_i - 1; i != ring_i - 65535 && shown < 80; i--) {
+                            uint32_t pa = ring[i & 65535];
+                            Insn *q = insn_at(pa);
+                            if (q && (q->text.find("CALL") != std::string::npos || q->text.find("RET") != std::string::npos ||
+                                      (q->par && q->par->text.find("CALL") != std::string::npos))) {
+                                fprintf(stderr, "    %06X %s%s%s\n", pa, q->text.c_str(), q->par ? " || " : "", q->par ? q->par->text.c_str() : "");
+                                shown++;
+                            }
+                        }
+                    }
+                }
                 if (ring) ring[ring_i++ & 65535] = pc;
             }
             uint64_t cnt = 1;
