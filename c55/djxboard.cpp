@@ -554,6 +554,39 @@ struct Board : c55::Bus {
                 if (nib >= 8) hard[b >> 3] |= (uint8_t)(0x80 >> (b & 7));
             }
             f += nbytes;
+            // TSIM_BPKEY=<hex>: test hook for DMR Basic Privacy descramble, applied to the raw
+            // 72-bit (9-byte) voice channel frame before FEC/vocoder decode. Algorithm verified
+            // against the real dsdcc source (dmr.cpp DSDDMR::BasicPrivacyXOR): a static 16-bit key,
+            // split into 2-bit slices repeating every 8 dibits across the first 48 bits, plus one
+            // extra bit at dibit 24 (bit 48); dibits 25-35 (bits 50-71) are left unscrambled.
+            if (nbits == 72) {
+                static int bpkey_cached = -1, bpkey_val = 0;
+                if (bpkey_cached < 0) {
+                    const char *bk = getenv("TSIM_BPKEY");
+                    bpkey_val = bk ? (int)strtol(bk, nullptr, 16) : 0;
+                    bpkey_cached = 1;
+                }
+                if (bpkey_val) {
+                    uint16_t key = (uint16_t)bpkey_val;
+                    for (int dibit = 0; dibit < 36; dibit++) {
+                        int b0 = dibit * 2, b1 = b0 + 1;
+                        int v0 = (hard[b0 >> 3] >> (7 - (b0 & 7))) & 1;
+                        int v1 = (hard[b1 >> 3] >> (7 - (b1 & 7))) & 1;
+                        if (dibit < 24) {
+                            int off = 16 - ((dibit % 8) + 1) * 2;
+                            int ks = (key >> off) & 3;
+                            int d = ((v0 << 1) | v1) ^ ks;
+                            v0 = (d >> 1) & 1; v1 = d & 1;
+                        } else if (dibit == 24) {
+                            v0 ^= (key >> 15) & 1;
+                        } else {
+                            break; // dibits 25-35 unscrambled
+                        }
+                        if (v0) hard[b0 >> 3] |= (uint8_t)(0x80 >> (b0 & 7)); else hard[b0 >> 3] &= (uint8_t)~(0x80 >> (b0 & 7));
+                        if (v1) hard[b1 >> 3] |= (uint8_t)(0x80 >> (b1 & 7)); else hard[b1 >> 3] &= (uint8_t)~(0x80 >> (b1 & 7));
+                    }
+                }
+            }
             if (amb_dump) { fputc(nbits, amb_dump); fwrite(hard, 1, (size_t)((nbits + 7) / 8), amb_dump); fflush(amb_dump); }
             amb_channel++;
             amb_last_bits = (unsigned)nbits;
